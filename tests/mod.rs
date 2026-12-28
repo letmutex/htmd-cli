@@ -157,6 +157,61 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_output_names_are_rejected() {
+        let result = exec_with_temp_fs_and_setup(
+            |dir| {
+                let input = dir.join("input");
+                fs::create_dir(&input).unwrap();
+                fs::write(input.join("page.htm"), "<h1>Alpha</h1>").unwrap();
+                fs::write(input.join("page.html"), "<h1>Beta</h1>").unwrap();
+            },
+            vec!["input", "-o", "out"],
+            |dir| {
+                assert!(!dir.join("out").exists());
+            },
+        );
+        assert_eq!(result.exit_code, 1);
+        assert!(result.stderr.contains("page.htm"));
+        assert!(result.stderr.contains("page.html"));
+        assert!(result.stderr.contains("page.md"));
+    }
+
+    #[test]
+    fn flat_output_names_are_rejected_only_when_flattening() {
+        for flatten in [false, true] {
+            let mut args = vec!["input/**/*.html", "-o", "out"];
+            if flatten {
+                args.push("--flatten-output");
+            }
+            let result = exec_with_temp_fs_and_setup(
+                |dir| {
+                    for name in ["a", "b"] {
+                        let input = dir.join("input").join(name);
+                        fs::create_dir_all(&input).unwrap();
+                        fs::write(input.join("page.html"), format!("<h1>{name}</h1>")).unwrap();
+                    }
+                },
+                args,
+                |dir| {
+                    if flatten {
+                        assert!(!dir.join("out").exists());
+                    } else {
+                        assert_eq!(
+                            fs::read_to_string(dir.join("out/a/page.md")).unwrap(),
+                            "# a"
+                        );
+                        assert_eq!(
+                            fs::read_to_string(dir.join("out/b/page.md")).unwrap(),
+                            "# b"
+                        );
+                    }
+                },
+            );
+            assert_eq!(result.exit_code, if flatten { 1 } else { 0 });
+        }
+    }
+
+    #[test]
     fn read_options_toml() {
         let result = exec_with_temp_fs(
             vec!["hello.html", "--options-file", "cli-options.toml"],
