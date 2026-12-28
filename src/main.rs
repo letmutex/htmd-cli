@@ -3,7 +3,10 @@ mod config_util;
 mod io_util;
 mod path_util;
 
-use std::{env::current_dir, fs, path::PathBuf, process::exit, sync::Arc, time::Instant, vec};
+use std::{
+    collections::HashMap, env::current_dir, fs, path::PathBuf, process::exit, sync::Arc,
+    time::Instant, vec,
+};
 
 use clap::Command;
 use cli_options::{cli_args, parse_cli_options, CliOptions};
@@ -144,13 +147,24 @@ async fn convert_multiple_and_write(
         exit(1);
     }
 
+    let base_dir = &common_ancestor(&files).unwrap();
+    let mut destinations = HashMap::new();
+    for file in files {
+        let destination = output_file_path(file, flatten_output, base_dir, output);
+        if let Some(previous) = destinations.insert(destination.clone(), file) {
+            eprintln!(
+                "Input files {:?} and {:?} both map to {:?}",
+                previous, file, destination
+            );
+            exit(1);
+        }
+    }
+
     if !output.exists() {
         fs::create_dir_all(output).expect(format!("Cannot create dir: {:?}", output).as_str());
     }
 
     let converter = Arc::new(converter);
-
-    let base_dir = &common_ancestor(&files).unwrap();
 
     let mut handles: Vec<JoinHandle<()>> = vec![];
 
@@ -198,19 +212,7 @@ fn convert_file(
         .expect(format!("Failed to parse html from file: {:?}", file).as_str());
 
     if output_as_dir {
-        let filename_with_ext = file.file_stem().unwrap().to_str().unwrap();
-        let output_filename = format!("{}.md", filename_with_ext);
-        let output_file = if !flatten_output {
-            let parent = file.parent().unwrap();
-            if parent != base_dir {
-                let relative = parent.strip_prefix(base_dir).unwrap();
-                output.join(relative).join(output_filename)
-            } else {
-                output.join(output_filename)
-            }
-        } else {
-            output.join(output_filename)
-        };
+        let output_file = output_file_path(file, flatten_output, base_dir, output);
 
         let output_dir = output_file.parent().unwrap();
         if !output_dir.exists() {
@@ -222,6 +224,21 @@ fn convert_file(
             .expect(format!("Cannot write file: {:?}", output_file).as_str());
     } else {
         fs::write(output, &md).expect(format!("Cannot write file: {:?}", output).as_str());
+    }
+}
+
+fn output_file_path(
+    file: &PathBuf,
+    flatten_output: bool,
+    base_dir: &PathBuf,
+    output: &PathBuf,
+) -> PathBuf {
+    let output_filename = format!("{}.md", file.file_stem().unwrap().to_str().unwrap());
+    if flatten_output {
+        output.join(output_filename)
+    } else {
+        let relative = file.parent().unwrap().strip_prefix(base_dir).unwrap();
+        output.join(relative).join(output_filename)
     }
 }
 
